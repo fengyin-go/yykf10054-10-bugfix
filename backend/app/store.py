@@ -1,4 +1,8 @@
-"""Durable module records; a write transaction holds its snapshot through validation."""
+"""Durable module records; a write transaction holds its snapshot through validation.
+
+一个事务可以同时读取并写回多个模块。跨模块的派生记录（诊断预测、告警策略、
+人工研判）必须和来源参数在同一个事务里落库，避免登记回执成功而关联记录丢失。
+"""
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -14,6 +18,7 @@ class Store:
     def __init__(self):
         self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # 事务期间保存 {module: records} 的可变快照，退出事务时统一写回。
         self.active = ContextVar("workbench_transaction", default=None)
         with closing(self.connect()) as db, db:
             db.execute(
@@ -32,16 +37,32 @@ class Store:
 
     @contextmanager
     def edit(self, module):
-        with closing(self.connect()) as db, db:
+        """开启（或复用）一个写事务，并登记要读写的模块。"""
+        active = self.active.get()
+        if active is not None:
+            # 嵌套调用沿用外层事务，模块加入同一份快照。
+            db, records = active
+            if module not in records:
+                records[module] = self.read(db, module)
+            yield
+            return
+
+        with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records: dict[str, list] = {}
+            token = self.active.set((db, records))
             try:
+                records[module] = self.read(db, module)
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for name, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), name),
+                    )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
             finally:
                 self.active.reset(token)
 
@@ -58,8 +79,11 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module not in records:
+                # 事务内首次访问其他模块：读入快照，后续修改会随事务一起写回。
+                records[module] = self.read(db, module)
+            return records[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

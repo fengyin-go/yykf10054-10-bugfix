@@ -88,7 +88,22 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     entry, missing = service.create_entry(payload.values)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    message = getattr(service, "create_message", None)
+    text = message(entry) if message else f"{service.ENTITY}已登记"
+    return ActionResult(ok=True, message=text, entry=entry)
+
+
+@router.get("/{module}/receipt/{receipt}", response_model=ActionResult)
+def get_receipt(module: str, receipt: str) -> ActionResult:
+    """按提交编号找回唯一的办理结果，回执丢失后可再次核对。"""
+    service = require_service(module)
+    finder = getattr(service, "find_receipt_entry", None)
+    entry = finder(receipt) if finder else None
+    if entry is None:
+        return ActionResult(ok=False, message="未找到该提交编号的办理结果")
+    message = getattr(service, "create_message", None)
+    text = message(entry) if message else f"{service.ENTITY}办理结果"
+    return ActionResult(ok=True, message=text, entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)

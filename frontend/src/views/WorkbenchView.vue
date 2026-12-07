@@ -37,6 +37,18 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <form v-if="meta.key === 'parameter'" class="filter-bar receipt-bar" @submit.prevent="findReceipt">
+      <label class="filter-item">
+        <span>按提交编号查回执</span>
+        <input v-model="receiptQuery" data-testid="receipt-input" placeholder="输入提交编号找回办理结果" />
+      </label>
+      <button class="btn" data-testid="receipt-query" type="submit">找回办理结果</button>
+    </form>
+
+    <p v-if="resultMessage" class="result-banner" data-testid="result-banner">
+      {{ resultMessage }}
+    </p>
+
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
@@ -73,9 +85,9 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in formFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredFields.includes(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -99,6 +111,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  getReceipt,
   listEntries,
   moduleMeta,
   runAction as applyAction,
@@ -107,9 +120,13 @@ import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const formFields = meta.formFields ?? meta.fields
+const requiredFields = formFields.slice(0, 3)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const resultMessage = ref('')
+const receiptQuery = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -132,6 +149,7 @@ const statusSummary = computed(() =>
 
 function resetFilters() {
   filters.value = {}
+  resultMessage.value = ''
   void reload()
 }
 
@@ -145,18 +163,22 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(formFields.map((field) => [field, '']))
   errorMessage.value = ''
+  resultMessage.value = ''
   showCreate.value = true
 }
 
 async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
+  resultMessage.value = ''
   try {
-    const result = await createEntry(meta.key, createValues.value)
+    const submission = createValues.value['提交编号']?.trim() || undefined
+    const result = await createEntry(meta.key, createValues.value, submission)
     if (!result.ok) throw new Error(result.message)
     showCreate.value = false
+    resultMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登记失败'
@@ -165,8 +187,24 @@ async function submitCreate() {
   }
 }
 
+async function findReceipt() {
+  const receipt = receiptQuery.value.trim()
+  if (!receipt) return
+  errorMessage.value = ''
+  resultMessage.value = ''
+  try {
+    const result = await getReceipt(meta.key, receipt)
+    if (!result.ok) throw new Error(result.message)
+    resultMessage.value = result.message
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '回执查询失败'
+  }
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  resultMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)

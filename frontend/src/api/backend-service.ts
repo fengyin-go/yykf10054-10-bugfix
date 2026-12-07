@@ -26,10 +26,12 @@ export async function listEntries(
 export async function createEntry(
   key: string,
   values: Record<string, string>,
+  submission?: string,
 ): Promise<ActionResult> {
+  const payload = submission ? { ...values, 提交编号: submission } : values
   const response = await request(`/api/${key}`, {
     method: 'POST',
-    body: JSON.stringify({ values }),
+    body: JSON.stringify({ values: payload }),
   })
   return await response.json()
 }
@@ -43,6 +45,12 @@ export async function runAction(
     method: 'POST',
     body: JSON.stringify({ action }),
   })
+  return await response.json()
+}
+
+export async function getReceipt(key: string, receipt: string): Promise<ActionResult> {
+  const response = await request(`/api/${key}/receipt/${encodeURIComponent(receipt)}`)
+  if (!response.ok) throw new Error('按提交编号查询失败')
   return await response.json()
 }
 
